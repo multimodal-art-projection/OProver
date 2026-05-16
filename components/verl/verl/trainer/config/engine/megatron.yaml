@@ -1,0 +1,102 @@
+# Required when using verl.utils.omega_conf_to_dataclass to instantiate dataclass configs
+_target_: verl.workers.config.McoreEngineConfig
+
+# Whether to offload model parameters to CPU
+param_offload: False
+
+# Whether to offload gradients to CPU
+grad_offload: False
+
+# Whether to offload optimizer state to CPU
+optimizer_offload: False
+
+# Whether to use FP16 mixed precision training (default: False uses BF16)
+# FP16 has smaller dynamic range but works on older GPUs
+# BF16 has same dynamic range as FP32 and doesn't need loss scaling
+use_fp16: True
+
+# Whether to use GradScaler for dynamic loss scaling (only effective when use_fp16=True)
+use_grad_scaler: True
+
+# Initial scale factor for GradScaler (only for FP16)
+grad_scaler_init_scale: 65536
+
+# Growth factor for GradScaler when no overflow (only for FP16)
+grad_scaler_growth_factor: 2.0
+
+# Backoff factor for GradScaler when overflow detected (only for FP16)
+grad_scaler_backoff_factor: 0.5
+
+# Growth interval: increase scale every N successful iterations (only for FP16)
+grad_scaler_growth_interval: 2000
+
+# tensor model parallel size
+tensor_model_parallel_size: 1
+
+# expert model parallel size
+expert_model_parallel_size: 1
+
+# expert tensor parallel size
+expert_tensor_parallel_size: 1
+
+# pipeline model parallel size
+pipeline_model_parallel_size: 1
+
+# virtual pipeline model parallel size
+virtual_pipeline_model_parallel_size: null
+
+# context parallel size
+context_parallel_size: 1
+
+# sequence parallel
+sequence_parallel: True
+
+# Whether to use distributed optimizer
+use_distributed_optimizer: True
+
+# Whether to use distributed checkpointing
+use_dist_checkpointing: False
+
+# distributed checkpointing path
+dist_checkpointing_path: null
+
+# oc.select: default val for ref.megatron.seed
+seed: 42
+
+# Allow to override Distributed Data Parallel (DDP) config
+override_ddp_config: {}
+
+# additional transformer config like: num_layers_in_first(/last)_pipeline_stage
+# oc.select: default val for ref.megatron.override_transformer_config
+override_transformer_config:
+  # Recompute configuration, same as in megatron.training.arguments
+  # default use minimal performance-interference recompute methods
+  # Recompute granualarity, choices: ["full", "selective"]
+  recompute_granularity: null
+
+  # Recompute modules, multiple choices: ["core_attn", "moe_act", "layernorm", "mla_up_proj", "mlp", "moe"]
+  # Please use correct module in matched model
+  # recompute_modules: ["core_attn"]  # Not supported in the current Megatron version
+  # recompute_modules: null  # Set to null to avoid warnings
+
+  # 'uniform', 'block'
+  # 'uniform' divides the total number of transformer layers and checkpoints the input activation of each chunk
+  # 'block' checkpoints the specified number of layers per pipeline stage at the specified granularity
+  recompute_method: null
+
+  # 'full' will checkpoint the entire transformer layer and 'selective' only checkpoints memory intensive part of attention
+  recompute_num_layers: null
+
+  # Attention backend to use (flash,fused,unfused,local,auto). Defaults to auto in mcore, flash in verl
+  attention_backend: flash
+
+override_mcore_model_config: {}
+
+# oc.select: default val for ref.megatron.use_mbridge
+use_mbridge: False
+
+# whether to use forward only
+forward_only: False
+
+# model data type used to initialize the transformers model
+dtype: bfloat16 # ["bfloat16", "float16"]

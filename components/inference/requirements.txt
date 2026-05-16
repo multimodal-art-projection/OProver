@@ -1,0 +1,16 @@
+# Core Python deps for OProver inference. Heavy GPU runtimes (vLLM, flash-attn,
+# transformers) are not pinned here — install them from upstream wheels matching
+# your CUDA/Torch versions. See README "Environment Setup" for guidance.
+tenacity>=9.0.0
+openai>=1.30.0
+anthropic>=0.47.2
+prettytable>=3.0.0
+openpyxl>=3.1.5
+jsonpickle>=4.0.2
+pyyaml>=6.0
+tqdm>=4.65.0
+requests>=2.31.0
+transformers>=4.45.0
+# Optional but used by the supported launchers:
+# vllm                # GPU inference backend (install from vllm-project/vllm)
+# flash-attn          # required by vllm on most CUDA setups

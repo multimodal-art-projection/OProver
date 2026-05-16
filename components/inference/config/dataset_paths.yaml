@@ -1,0 +1,31 @@
+# Dataset path configuration (example template)
+# Lists common datasets used by OProver inference; replace ${OPROVER_DATA_ROOT} with the actual data root
+# or export OPROVER_DATA_ROOT in the shell so the caller can expand it.
+
+datasets:
+  FineLeanCorpus:
+    base_path: "${OPROVER_DATA_ROOT}/FineLeanCorpus"
+    file_pattern: "lean_statement_part_{split_num}.jsonl"
+    description: "FineLeanCorpus dataset, contains Lean 4 theorem proof tasks"
+
+  minif2f_test:
+    base_path: "${OPROVER_DATA_ROOT}/minif2f_test"
+    file_pattern: "lean_statement_part_{split_num}.jsonl"
+    description: "MiniF2F test dataset"
+
+  SuperGPQA-all:
+    base_path: "${OPROVER_DATA_ROOT}/SuperGPQA-all"
+    file_pattern: "SuperGPQA-all.jsonl"
+    description: "SuperGPQA dataset, contains math problems"
+
+  lean_with_tag:
+    base_path: "${OPROVER_DATA_ROOT}/lean_with_tag"
+    file_pattern: "lean_with_tag.jsonl"
+    description: "Tagged Lean dataset"
+
+# Default dataset
+default_dataset: "FineLeanCorpus"
+
+# Path construction notes
+# Full path = base_path + "/" + file_pattern.format(split_num=split_num)
+# Example: ${OPROVER_DATA_ROOT}/FineLeanCorpus/lean_statement_part_00.jsonl

@@ -1,0 +1,9 @@
+{
+  "typeCheckingMode": "strict",
+  "include": ["server", "client"],
+  "exclude": ["tests"], // Used by CLI
+  "ignore": ["tests"], // Used by Pylance in VS Code
+  "reportMissingImports": true,
+  "venvPath": ".",
+  "venv": ".venv"
+}
