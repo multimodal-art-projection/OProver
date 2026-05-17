@@ -38,43 +38,24 @@ The code in this repository is the cleaned snapshot we publish alongside the OPr
 
 ## Main results
 
-Pass@32 (%) on five Lean 4 theorem-proving benchmarks. **Best** in bold, <ins>second-best</ins> underlined. `†` marks scores not re-evaluated under our protocol.
+Pass@32 (%) on five Lean 4 theorem-proving benchmarks. **Best** in bold,
+<ins>second-best</ins> underlined. `†` marks scores not re-evaluated under our
+protocol.
 
-| Model | #Params | MathOlympiad | MiniF2F | ProofNet | ProverBench | PutnamBench |
-|---|:---:|:---:|:---:|:---:|:---:|:---:|
-| *Open-weight reasoning models* | | | | | | |
-| DeepSeek-V3.2 | 671B | 14.7† | 77.9† | 20.4† | 42.8† | 5.8† |
-| Kimi-K2.5 | 1T | 7.5† | 76.6† | 19.9† | 44.3† | 1.2† |
-| *Open-weight prover models* | | | | | | |
-| Kimina-Prover-8B | 8B | 7.6 | 77.2 | 13.0 | 40.5 | 2.3 |
-| Kimina-Prover-72B | 72B | 11.5 | 83.4 | 16.3 | 45.0 | 4.0 |
-| DeepSeek-Prover-V2-7B | 7B | 7.9 | 73.9 | 18.1 | 45.7 | 1.5 |
-| DeepSeek-Prover-V2-671B | 671B | 13.9† | 82.4† | 30.5† | 52.9† | 3.3† |
-| Leanabell-Prover-V2-KM | 8B | — | 68.4† | 13.4† | 39.8† | — |
-| Leanabell-Prover-V2-DS | 7B | — | 76.6† | 23.7† | 47.8† | — |
-| Goedel-Prover-V2-8B | 8B | 9.9 | 79.4 | 17.3 | 48.6 | 0.7 |
-| &nbsp;&nbsp;w/ self-correction | 8B | — | 86.7† | — | — | — |
-| Goedel-Prover-V2-32B | 32B | 16.0 | 85.8 | 22.0 | 51.0 | 5.0 |
-| &nbsp;&nbsp;w/ self-correction | 32B | 20.3† | 90.4† | — | — | 8.6† |
-| LongCat-Flash-Prover | 560B | 16.9† | 84.4† | 19.9† | 49.9† | 4.9† |
-| &nbsp;&nbsp;whole-proof w/ TIR | 560B | **27.5†** | 90.2† | **36.1†** | <ins>57.9†</ins> | <ins>10.4†</ins> |
-| ***Ours*** | | | | | | |
-| **OProver-8B** | 8B | 21.7 | <ins>91.8</ins> | 31.9 | 56.0 | 9.0 |
-| **OProver-32B** | 32B | <ins>22.8</ins> | **93.3** | <ins>33.2</ins> | **58.2** | **11.3** |
+<p align="center">
+  <img src="assets/main_results.png" alt="Pass@32 across 5 Lean 4 benchmarks" width="100%">
+</p>
 
 
 ### Ablation
 
-Removing multi-turn compiler feedback (`-FB`) or additionally removing retrieval augmentation (`-FB, -RAG`) hurts every benchmark at both model scales. Feedback is the dominant contributor.
+Removing multi-turn compiler feedback (`-FB`) or additionally removing
+retrieval augmentation (`-FB, -RAG`) hurts every benchmark at both model
+scales. Feedback is the dominant contributor.
 
-| Model | Variant | MathOlympiad | MiniF2F | ProofNet | ProverBench | PutnamBench |
-|---|---|:---:|:---:|:---:|:---:|:---:|
-| OProver-8B | Full | **21.7** | **91.8** | **31.9** | **56.0** | **9.0** |
-| OProver-8B | -FB | 15.8 | 87.7 | 22.4 | 50.6 | 5.7 |
-| OProver-8B | -FB, -RAG | 12.4 | 86.2 | 22.4 | 49.9 | 4.1 |
-| OProver-32B | Full | **22.8** | **93.3** | **33.2** | **58.2** | **11.3** |
-| OProver-32B | -FB | 16.5 | 88.4 | 25.8 | 52.0 | 7.0 |
-| OProver-32B | -FB, -RAG | 14.8 | 87.9 | 24.7 | 51.1 | 5.9 |
+<p align="center">
+  <img src="assets/ablation_study.png" alt="Ablation on multi-turn compiler feedback and retrieval augmentation" width="100%">
+</p>
 
 ### Co-evolution across post-training iterations
 
