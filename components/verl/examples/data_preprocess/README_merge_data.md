@@ -301,6 +301,6 @@ Resources:
 
 ## 7. Related files
 
-- Training config: `verl/examples/grpo_trainer/prover_rl_new/round2_32b_gspo_415.sh`
+- Training config: `verl/examples/grpo_trainer/prover_rl_new/oprover_32b.sh`
 - Data preprocessing: `verl/examples/data_preprocess/lean4.py`
 - Retrieval merger: `verl/examples/data_preprocess/merge_retrieval_db.py`

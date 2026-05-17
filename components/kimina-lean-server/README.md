@@ -45,16 +45,52 @@ uv run prisma generate
 uv run python -m server
 ```
 
-`setup.sh` installs Elan and builds two local Lean dependencies under this directory:
+`setup.sh` is inherited from the upstream Kimina Lean Server
+([project-numina/kimina-lean-server](https://github.com/project-numina/kimina-lean-server)).
+It installs Elan and builds two directories under this component:
 
-- `repl/`: Lean REPL binary used by the server.
-- `mathlib4/`: Lean project used as the `lake env` working directory.
+- `repl/`: Lean REPL binary used by the server. The REPL's `lakefile.toml` pulls
+  in Mathlib at `v4.15.0` as a dependency, so this directory **is** the Lean
+  project the server runs against.
+- `.elan/`: local Elan toolchain (kept inside the component to avoid touching
+  `~/.elan/`).
+
+If `setup.sh` does not work for your environment, follow the upstream
+instructions at <https://github.com/project-numina/kimina-lean-server> to install
+Elan and build the REPL, then point the server at them with the environment
+variables below.
+
+> **Note.** Older OProver code expected a separate `mathlib4/` checkout. The
+> current server uses `repl/` itself as `LEAN_SERVER_PROJECT_DIR`, because
+> `repl/lakefile.toml` declares the Mathlib dependency. The legacy
+> `mathlib4/` path is no longer required.
 
 For a lighter startup after those directories already exist, use:
 
 ```sh
 ./run_local_server.sh
 ```
+
+### Pointing the launcher at an existing install
+
+If you already have a built `repl/` (and the matching Elan toolchain) somewhere
+on disk — for example from an earlier internal install — you can reuse it
+without rerunning `setup.sh`. Export these before calling `start_servers.sh`:
+
+```sh
+export OPROVER_LEAN_REPL_PATH=/path/to/repl/.lake/build/bin/repl
+export OPROVER_LEAN_PROJECT_DIR=/path/to/repl        # the directory containing lakefile + .lake/
+export OPROVER_ELAN_HOME=/path/to/.elan              # directory containing bin/elan + toolchains/...
+bash components/kimina-lean-server/server/proof/start_servers.sh 01 8002
+```
+
+The launcher will:
+
+1. set `ELAN_HOME` so that `elan` looks up toolchains in the directory above
+   (avoids the `~/.elan/toolchains/<...>.lock`-on-empty-toolchain hang);
+2. source `.elan/env` if present, otherwise prepend `${OPROVER_ELAN_HOME}/bin`
+   to `PATH`;
+3. add the server package to `PYTHONPATH` and `exec python -m server`.
 
 Then smoke-test the OProver-compatible endpoint:
 
@@ -73,13 +109,14 @@ curl --request POST \
   }' | jq
 ```
 
-Useful knobs in `.env`:
+Useful knobs in `.env` (or in the shell before launching):
 
 - `LEAN_SERVER_PORT=8000`: local service port.
 - `LEAN_SERVER_MAX_REPLS=`: empty means CPU count; set `1` for small smoke tests.
 - `LEAN_SERVER_REPL_PATH=/path/to/repl/.lake/build/bin/repl`: REPL executable; use an absolute path when `LEAN_SERVER_PROJECT_DIR` points elsewhere.
-- `LEAN_SERVER_PROJECT_DIR=/path/to/mathlib4`: Lean project directory used as the `lake env` working directory.
+- `LEAN_SERVER_PROJECT_DIR=/path/to/repl`: Lean project directory used as the `lake env` working directory (must contain a `lakefile.{toml,lean}`).
 - `LEAN_SERVER_DEFAULT_MAX_HEARTBEATS=0`: optional safety knob; `0` means unlimited Lean heartbeats.
+- `OPROVER_ELAN_HOME=/path/to/.elan`: where Elan looks up toolchains; defaults to `${OPROVER_KIMINA_LEAN_SERVER_ROOT}/.elan` if that directory exists.
 
 `server/proof/` only keeps the OProver inference feedback entrypoints: `lean_proof_v2.py` as the validation client and `start_servers.sh` as the feedback-loop server launcher. For standalone verifier serving, prefer `run_local_server.sh`, `python -m server`, or Docker.
 

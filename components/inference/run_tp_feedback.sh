@@ -119,6 +119,15 @@ fi
 cd "${OPROVER_INFERENCE_ROOT}"
 export PYTHONPATH="${OPROVER_INFERENCE_ROOT}:${PYTHONPATH:-}"
 
+# Isolate from user-site (~/.local/lib/...) by default. Users who happen to have
+# an incompatible `transformers` version installed under their home directory
+# will otherwise shadow the conda env's tokenizers/transformers and break vLLM
+# at load time (e.g. `Qwen2Tokenizer has no attribute all_special_tokens_extended`).
+# Override OPROVER_USER_SITE=1 in the environment to opt back in.
+if [ "${OPROVER_USER_SITE:-0}" != "1" ]; then
+    export PYTHONNOUSERSITE=1
+fi
+
 LOG_DIR="${OPROVER_OUTPUT_ROOT}/generated_data/${DATASET_NAME}/${MODEL_NAME}_results/logs"
 mkdir -p "$LOG_DIR"
 

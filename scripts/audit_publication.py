@@ -14,7 +14,7 @@ DEFAULT_CORE_FILES = [
     "components/inference/infer/infer.py",
     "components/inference/post_process/custom_post_processor.py",
     "components/kimina-lean-server/server/proof/start_servers.sh",
-    "components/verl/examples/grpo_trainer/prover_rl_new/round2_32b_gspo_415.sh",
+    "components/verl/examples/grpo_trainer/prover_rl_new/oprover_32b.sh",
     "components/verl/examples/grpo_trainer/prover_lean4_server/run_local_lean4.sh",
     "components/verl/examples/sft/oprover/run_sft.sh",
     "components/verl/examples/sft/oprover/run_sft_local.sh",

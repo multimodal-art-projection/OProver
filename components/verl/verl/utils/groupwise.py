@@ -35,7 +35,7 @@ Notes:
   are rounded; otherwise factorization is applied.
 - group_mean_std: pure-PyTorch per-group mean/std with Bessel correction for variance
   (denominator max(count-1, 1)). Singleton groups fallback to mean=0, std=1 for
-  compatibility with common “native” conventions.
+  compatibility with common "native" conventions.
 """
 
 from __future__ import annotations

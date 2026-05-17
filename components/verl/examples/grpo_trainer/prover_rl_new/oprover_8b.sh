@@ -1,13 +1,23 @@
 #!/bin/bash
-# GSPO training script - multi-node Megatron version + RAG augmentation (Ray cluster + RDMA acceleration)
-# Based on GSPO (Group Sequence Policy Optimization) algorithm
-# Advantage: REINFORCE++ w/ Baseline (grpo_vectorized + decoupled)
-# Loss: GSPO (sequence-level importance ratio + clipping)
-# Aggregation: seq-mean-token-mean (GSPO paper default)
+# GSPO RL training script for OProver-8B (Megatron + Lean4 verifier + RAG, Ray cluster).
+# Based on GSPO (Group Sequence Policy Optimization).
+# Advantage: REINFORCE++ w/ Baseline (grpo_vectorized + decoupled).
+# Loss: GSPO (sequence-level importance ratio + clipping).
+# Aggregation: seq-mean-token-mean (GSPO paper default).
 #
-# Usage:
-#   bash components/verl/examples/grpo_trainer/prover_rl_new/round2_32b_gspo_415.sh
-# For temporary overrides, you can still pass TRAIN_DATA / MODEL_PATH / RETRIEVAL_DB / NNODES via env vars
+# Single-node usage (recommended for a first run / smoke test):
+#   # 1. Start a local Ray head.
+#   bash components/verl/examples/grpo_trainer/prover_rl_new/run_ray_head_local.sh
+#   # 2. Launch training. NNODES=1 fits on a single 8xH100 box.
+#   NNODES=1 SMOKE=1 bash components/verl/examples/grpo_trainer/prover_rl_new/oprover_8b.sh
+#
+# Multi-node usage:
+#   # 1. Start head on rank-0, then start workers with
+#   #    'ray start --address=<head_ip>:<port> --num-gpus=<n>' on each worker.
+#   # 2. Launch training with NNODES=<total nodes>.
+#
+# Override-able env vars: NNODES, TRAIN_DATA, VAL_DATA, MODEL_PATH, RETRIEVAL_DB,
+# ROLLOUT_N, LR, EPOCH, EXPERIMENT_NAME, SMOKE.
 
 SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 OPROVER_VERL_ROOT=${OPROVER_VERL_ROOT:-$(cd "${SCRIPT_DIR}/../../.." && pwd)}
@@ -19,7 +29,7 @@ LEAN4_SERVER_SCRIPT="${OPROVER_VERL_ROOT}/examples/grpo_trainer/prover_lean4_ser
 # ============================================
 # Multi-node config parameters
 # ============================================
-NNODES=${NNODES:-8}
+NNODES=${NNODES:-1}
 IP_ROUTE_TARGET=${IP_ROUTE_TARGET:-8.8.8.8}
 IP_ADDRESS=${IP_ADDRESS:-$(ip route get "${IP_ROUTE_TARGET}" | grep -oP 'src \K\S+')} # Auto-detect Head IP
 RAY_PORT=${RAY_PORT:-6380}
@@ -32,21 +42,21 @@ MERGE_ROUNDS=${MERGE_ROUNDS:-"true"}  # whether to merge multi-round data for up
 LR=${LR:-"2e-6"}
 EPOCH=${EPOCH:-4}  # number of training epochs
 MAX_REFINEMENT_ROUNDS=${MAX_REFINEMENT_ROUNDS:-4}
-ROLLOUT_N=${ROLLOUT_N:-4}
+ROLLOUT_N=${ROLLOUT_N:-8}
 LEAN_SERVER_HOST=${LEAN_SERVER_HOST:-"localhost"}
 LEAN_SERVER_PORTS=${LEAN_SERVER_PORTS:-"8002"}
-LEAN_REPLS_PER_SERVER=${LEAN_REPLS_PER_SERVER:-150}  # recommended: CPU cores - reserved (10~20), e.g. 140 for a 150-core machine
-LEAN_DEFAULT_MAX_HEARTBEATS=${LEAN_DEFAULT_MAX_HEARTBEATS:-2000000}
+LEAN_REPLS_PER_SERVER=${LEAN_REPLS_PER_SERVER:-150}
+LEAN_DEFAULT_MAX_HEARTBEATS=${LEAN_DEFAULT_MAX_HEARTBEATS:-4000000}
 LEAN4_REQUEST_MAX_HEARTBEATS=${LEAN4_REQUEST_MAX_HEARTBEATS:-${LEAN_DEFAULT_MAX_HEARTBEATS}}
 
-# Hardware / launcher defaults. Override these for different clusters or model sizes.
+# Hardware / launcher defaults. The 8B model fits on a single 8-GPU node with TP=8, no CP.
 GPUS_PER_NODE=${GPUS_PER_NODE:-8}
 ACTOR_TP_SIZE=${ACTOR_TP_SIZE:-8}
-ACTOR_CP_SIZE=${ACTOR_CP_SIZE:-2}
+ACTOR_CP_SIZE=${ACTOR_CP_SIZE:-1}
 ROLLOUT_TP_SIZE=${ROLLOUT_TP_SIZE:-8}
 REF_TP_SIZE=${REF_TP_SIZE:-8}
-REF_CP_SIZE=${REF_CP_SIZE:-2}
-TRAIN_LOGGERS=${TRAIN_LOGGERS:-'["console","wandb"]'}
+REF_CP_SIZE=${REF_CP_SIZE:-1}
+TRAIN_LOGGERS=${TRAIN_LOGGERS:-'["console"]'}
 WANDB_MODE=${WANDB_MODE:-offline}
 WANDB_BASE_URL=${WANDB_BASE_URL:-"https://api.wandb.ai"}
 WANDB_SILENT=${WANDB_SILENT:-false}
@@ -59,7 +69,22 @@ RUNTIME_LD_LIBRARY_PATH=${RUNTIME_LD_LIBRARY_PATH:-${LD_LIBRARY_PATH:-"/usr/loca
 # Provide a per-run ID so the verifier is (re)initialized once per run deterministically.
 VERIFIER_INSTANCE_ID=${VERIFIER_INSTANCE_ID:-"run_$(date +%Y%m%d_%H%M%S)_$RANDOM"}
 
-experiment_name=${EXPERIMENT_NAME:-"oprover-32b-rl-default"}
+experiment_name=${EXPERIMENT_NAME:-"oprover-8b-rl-default"}
+
+# ============================================
+# SMOKE mode — tiny config to verify the whole pipeline boots end-to-end.
+# Activate with: SMOKE=1
+# ============================================
+if [ "${SMOKE:-0}" = "1" ]; then
+    EPOCH=1
+    ROLLOUT_N=1
+    MAX_REFINEMENT_ROUNDS=1
+    SMOKE_TRAIN_BATCH_SIZE=${SMOKE_TRAIN_BATCH_SIZE:-8}
+    SMOKE_TOTAL_STEPS=${SMOKE_TOTAL_STEPS:-1}
+    SMOKE_TEST_FREQ=${SMOKE_TEST_FREQ:-0}
+    experiment_name="oprover-8b-rl-smoke"
+    echo "[SMOKE] EPOCH=1, ROLLOUT_N=1, MAX_REFINEMENT_ROUNDS=1, train_batch_size=${SMOKE_TRAIN_BATCH_SIZE}, total_steps=${SMOKE_TOTAL_STEPS}, test_freq=${SMOKE_TEST_FREQ}"
+fi
 
 # ============================================
 # Debug config
@@ -70,25 +95,24 @@ export PYTHONUNBUFFERED=1
 # ============================================
 # Dataset config
 # ============================================
-TRAIN_DATA=${TRAIN_DATA:-"${OPROVER_DATA_ROOT}/oprover-rl-query-32b/retrieved/train.parquet"}
+TRAIN_DATA=${TRAIN_DATA:-"${OPROVER_DATA_ROOT}/rl_data/lean4/train.parquet"}
 VAL_DATA=${VAL_DATA:-"${OPROVER_DATA_ROOT}/rl_data/lean4/test.parquet"}
-MODEL_PATH=${MODEL_PATH:-"${OPROVER_MODEL_ROOT}/prover/oprover-sft-32b/checkpoint"}
+MODEL_PATH=${MODEL_PATH:-"${OPROVER_MODEL_ROOT}/prover/oprover-sft-8b/checkpoint"}
 RETRIEVAL_DB=${RETRIEVAL_DB:-"${OPROVER_DATA_ROOT}/oprover/oprover-rag/library.jsonl"}
 
 if [ ! -f "${TRAIN_DATA}" ]; then
-    echo "TRAIN_DATA not found: ${TRAIN_DATA}"
-    echo "The path ${OPROVER_DATA_ROOT}/oprover-rl-query-32b/retrieved appears to still be a retrieve-generated jsonl directory."
-    echo "Please convert the retrieved jsonl to train.parquet first before running this script."
+    echo "TRAIN_DATA not found: ${TRAIN_DATA}" >&2
+    echo "Pass TRAIN_DATA=<path> or populate OPROVER_DATA_ROOT/rl_data/lean4/train.parquet." >&2
     exit 1
 fi
 
 if [ ! -f "${VAL_DATA}" ]; then
-    echo "VAL_DATA not found: ${VAL_DATA}"
+    echo "VAL_DATA not found: ${VAL_DATA}" >&2
     exit 1
 fi
 
 if [ ! -d "${MODEL_PATH}" ]; then
-    echo "MODEL_PATH not found: ${MODEL_PATH}"
+    echo "MODEL_PATH not found: ${MODEL_PATH}" >&2
     exit 1
 fi
 
@@ -107,28 +131,28 @@ echo "Nodes: ${NNODES}, Ray: ${RAY_ADDRESS}"
 echo ""
 
 # --- Ray node IP retrieval logic (unchanged) ---
-if echo “$LEAN_SERVER_HOST” | grep -q “localhost”; then
-    echo “Retrieving Ray cluster node IPs...”
-    RAY_NODE_IPS=$(python3 “${RAY_COMMAND_RUNNER}” “ip route get ${IP_ROUTE_TARGET}” --address “${RAY_ADDRESS}” 2>/dev/null | grep -oP 'src\s+\K[\d.]+' | sort -u | paste -sd, -)
+if echo "$LEAN_SERVER_HOST" | grep -q "localhost"; then
+    echo "Retrieving Ray cluster node IPs..."
+    RAY_NODE_IPS=$(python3 "${RAY_COMMAND_RUNNER}" "ip route get ${IP_ROUTE_TARGET}" --address "${RAY_ADDRESS}" 2>/dev/null | grep -oP 'src\s+\K[\d.]+' | sort -u | paste -sd, -)
 
-    if [ -n “$RAY_NODE_IPS” ]; then
-        LEAN_SERVER_HOST_ACTUAL=”$RAY_NODE_IPS”
-        NUM_GPU_SERVERS=$(echo “$RAY_NODE_IPS” | tr ',' '\n' | wc -l)
-        if [ -n “${ADDITIONAL_LEAN_SERVERS:-}” ]; then
-            LEAN_SERVER_HOST_ACTUAL=”${LEAN_SERVER_HOST_ACTUAL},${ADDITIONAL_LEAN_SERVERS}”
-            NUM_CPU_SERVERS=$(echo “$ADDITIONAL_LEAN_SERVERS” | tr ',' '\n' | wc -l)
+    if [ -n "$RAY_NODE_IPS" ]; then
+        LEAN_SERVER_HOST_ACTUAL="$RAY_NODE_IPS"
+        NUM_GPU_SERVERS=$(echo "$RAY_NODE_IPS" | tr ',' '\n' | wc -l)
+        if [ -n "${ADDITIONAL_LEAN_SERVERS:-}" ]; then
+            LEAN_SERVER_HOST_ACTUAL="${LEAN_SERVER_HOST_ACTUAL},${ADDITIONAL_LEAN_SERVERS}"
+            NUM_CPU_SERVERS=$(echo "$ADDITIONAL_LEAN_SERVERS" | tr ',' '\n' | wc -l)
             NUM_SERVERS=$((NUM_GPU_SERVERS + NUM_CPU_SERVERS))
         else
             NUM_SERVERS=$NUM_GPU_SERVERS
         fi
     else
-        LEAN_SERVER_HOST_ACTUAL=”localhost”
+        LEAN_SERVER_HOST_ACTUAL="localhost"
         NUM_SERVERS=1
     fi
     LEAN_MAX_WORKERS=$((NUM_SERVERS * LEAN_REPLS_PER_SERVER))
 else
-    LEAN_SERVER_HOST_ACTUAL=”$LEAN_SERVER_HOST”
-    NUM_SERVERS=$(echo “$LEAN_SERVER_HOST” | tr ',' '\n' | wc -l)
+    LEAN_SERVER_HOST_ACTUAL="$LEAN_SERVER_HOST"
+    NUM_SERVERS=$(echo "$LEAN_SERVER_HOST" | tr ',' '\n' | wc -l)
     LEAN_MAX_WORKERS=$((NUM_SERVERS * LEAN_REPLS_PER_SERVER))
 fi
 
@@ -141,19 +165,19 @@ MAX_WORKERS_GLOBAL=$(( (TOTAL_REPL_CAPACITY * 9) / 10 ))
 # --- Verification concurrency headroom (client-side rate limiting) ---
 # Notes:
 # - Does not reduce the number of Lean4 servers or REPLs (LEAN_REPLS_PER_SERVER still determines server capacity)
-# - Only limits “max concurrent verification requests per training node” to avoid timeouts from full-load jitter
+# - Only limits "max concurrent verification requests per training node" to avoid timeouts from full-load jitter
 # Can be overridden via env var: MAX_WORKERS_GLOBAL_CAP=800, etc.
 MAX_WORKERS_GLOBAL_CAP=${MAX_WORKERS_GLOBAL_CAP:-800}
-if [ “${MAX_WORKERS_GLOBAL}” -gt “${MAX_WORKERS_GLOBAL_CAP}” ]; then
+if [ "${MAX_WORKERS_GLOBAL}" -gt "${MAX_WORKERS_GLOBAL_CAP}" ]; then
     MAX_WORKERS_GLOBAL=${MAX_WORKERS_GLOBAL_CAP}
 fi
 
 # --- Start Lean4 Server (unchanged) ---
-if echo “$LEAN_SERVER_HOST” | grep -q “localhost”; then
-    echo “Starting Lean4 servers on all Ray nodes...”
-    python3 “${RAY_COMMAND_RUNNER}” \
-        “PORT=${LEAN_SERVER_PORTS} MAX_REPLS=${LEAN_REPLS_PER_SERVER} DEFAULT_MAX_HEARTBEATS=${LEAN_DEFAULT_MAX_HEARTBEATS} bash ${LEAN4_SERVER_SCRIPT}” \
-        --address “${RAY_ADDRESS}”
+if echo "$LEAN_SERVER_HOST" | grep -q "localhost"; then
+    echo "Starting Lean4 servers on all Ray nodes..."
+    python3 "${RAY_COMMAND_RUNNER}" \
+        "PORT=${LEAN_SERVER_PORTS} MAX_REPLS=${LEAN_REPLS_PER_SERVER} DEFAULT_MAX_HEARTBEATS=${LEAN_DEFAULT_MAX_HEARTBEATS} bash ${LEAN4_SERVER_SCRIPT}" \
+        --address "${RAY_ADDRESS}"
 fi
 
 # --- Proxy settings ---
@@ -189,25 +213,29 @@ export WANDB_DIR="${OPROVER_OUTPUT_ROOT}/wandb_logs"
 export WANDB_CACHE_DIR="${OPROVER_CACHE_ROOT}/wandb_cache"
 export WANDB_SILENT
 
-ACTOR_PARAM_OFFLOAD=${ACTOR_PARAM_OFFLOAD:-True}
-ACTOR_GRAD_OFFLOAD=${ACTOR_GRAD_OFFLOAD:-True}
+ACTOR_PARAM_OFFLOAD=${ACTOR_PARAM_OFFLOAD:-False}
+ACTOR_GRAD_OFFLOAD=${ACTOR_GRAD_OFFLOAD:-False}
 ACTOR_OPTIMIZER_OFFLOAD=${ACTOR_OPTIMIZER_OFFLOAD:-True}
 REF_PARAM_OFFLOAD=${REF_PARAM_OFFLOAD:-True}
 
 # Compute batch sizes and training steps
-TRAIN_BATCH_SIZE=$((32 * NNODES))
-# GEN_BATCH_SIZE must be a multiple of NNODES, otherwise the last chunk errors during distribution (704 % 7 != 0)
-RAW_GEN_BATCH=$(python3 -c "print(int(${TRAIN_BATCH_SIZE} * 1.3))")
+TRAIN_BATCH_SIZE=${TRAIN_BATCH_SIZE:-$((32 * NNODES))}
+if [ "${SMOKE:-0}" = "1" ]; then
+    TRAIN_BATCH_SIZE=${SMOKE_TRAIN_BATCH_SIZE}
+fi
+# GEN_BATCH_SIZE must be a multiple of NNODES; round up.
+RAW_GEN_BATCH=$(python3 -c "print(int(${TRAIN_BATCH_SIZE} * 1.4))")
 GEN_BATCH_SIZE=$(( (RAW_GEN_BATCH + NNODES - 1) / NNODES * NNODES ))
-PPO_MINI_BATCH_SIZE=$((32 * NNODES))
-# By default, do not prompt-chunk vLLM generation (more continuous, better throughput)
-# For pipeline mode (generate and verify concurrently), explicitly set a smaller CHUNK_SIZE_PROMPTS at launch
+PPO_MINI_BATCH_SIZE=${PPO_MINI_BATCH_SIZE:-${TRAIN_BATCH_SIZE}}
 CHUNK_SIZE_PROMPTS=${CHUNK_SIZE_PROMPTS:-$GEN_BATCH_SIZE}
 # Dynamically fetch dataset size to avoid hardcoding total_training_steps mismatches
 DATASET_SIZE=$(python3 -c "import pyarrow.parquet as pq; print(pq.read_metadata('${TRAIN_DATA}').num_rows)")
 echo "  - Dataset size: ${DATASET_SIZE}"
 STEPS_PER_EPOCH=$((DATASET_SIZE / TRAIN_BATCH_SIZE))
 TOTAL_STEPS=$((STEPS_PER_EPOCH * EPOCH))
+if [ "${SMOKE:-0}" = "1" ]; then
+    TOTAL_STEPS=${SMOKE_TOTAL_STEPS}
+fi
 # Hydra/OmegaConf CLI expects server_port as int or python-list-like string (e.g. [8002,8003]).
 # Keep LEAN_SERVER_PORTS as "8002" or "8002,8003" and normalize to a parseable representation.
 if echo "${LEAN_SERVER_PORTS}" | grep -q ","; then
@@ -273,7 +301,7 @@ python3 -m recipe.dapo.main_dapo \
     ++data.gen_batch_size=${GEN_BATCH_SIZE} \
     data.max_prompt_length=14000 \
     data.truncation=middle \
-    data.max_response_length=20000 \
+    data.max_response_length=24000 \
     data.reward_fn_key=data_source \
     data.prompt_key=prompt \
     data.shuffle=True \
@@ -319,7 +347,7 @@ python3 -m recipe.dapo.main_dapo \
     actor_rollout_ref.actor.optim.total_training_steps=${TOTAL_STEPS} \
     critic.optim.total_training_steps=${TOTAL_STEPS} \
     actor_rollout_ref.actor.ppo_mini_batch_size=${PPO_MINI_BATCH_SIZE} \
-    actor_rollout_ref.actor.ppo_micro_batch_size_per_gpu=1 \
+    actor_rollout_ref.actor.ppo_micro_batch_size_per_gpu=2 \
     actor_rollout_ref.actor.megatron.pipeline_model_parallel_size=1 \
     actor_rollout_ref.actor.megatron.tensor_model_parallel_size=${ACTOR_TP_SIZE} \
     actor_rollout_ref.actor.megatron.context_parallel_size=${ACTOR_CP_SIZE} \
@@ -341,7 +369,7 @@ python3 -m recipe.dapo.main_dapo \
     ++actor_rollout_ref.actor.megatron.override_transformer_config.persist_layer_norm=False \
     ++actor_rollout_ref.actor.megatron.override_transformer_config.recompute_granularity=full \
     ++actor_rollout_ref.actor.megatron.override_transformer_config.recompute_method=uniform \
-    ++actor_rollout_ref.actor.megatron.override_transformer_config.recompute_num_layers=64 \
+    ++actor_rollout_ref.actor.megatron.override_transformer_config.recompute_num_layers=36 \
     ++actor_rollout_ref.model.override_config.model_config.attention_dropout=0.0 \
     ++actor_rollout_ref.model.override_config.model_config.hidden_dropout=0.0 \
     actor_rollout_ref.rollout.n=${ROLLOUT_N} \
@@ -354,14 +382,14 @@ python3 -m recipe.dapo.main_dapo \
     actor_rollout_ref.rollout.temperature=1.0 \
     actor_rollout_ref.rollout.top_k=-1 \
     actor_rollout_ref.rollout.top_p=0.999 \
-    actor_rollout_ref.rollout.log_prob_micro_batch_size_per_gpu=1 \
+    actor_rollout_ref.rollout.log_prob_micro_batch_size_per_gpu=2 \
     actor_rollout_ref.rollout.log_prob_use_dynamic_bsz=False \
     actor_rollout_ref.rollout.log_prob_max_token_len_per_gpu=40000 \
     actor_rollout_ref.rollout.enable_chunked_prefill=True \
     actor_rollout_ref.rollout.enable_prefix_caching=True \
     actor_rollout_ref.rollout.max_num_seqs=512 \
     +actor_rollout_ref.rollout.enable_interruption=False \
-    actor_rollout_ref.ref.log_prob_micro_batch_size_per_gpu=1 \
+    actor_rollout_ref.ref.log_prob_micro_batch_size_per_gpu=2 \
     actor_rollout_ref.ref.log_prob_use_dynamic_bsz=False \
     actor_rollout_ref.ref.log_prob_max_token_len_per_gpu=40000 \
     actor_rollout_ref.ref.use_torch_compile=False \
@@ -382,7 +410,7 @@ python3 -m recipe.dapo.main_dapo \
     trainer.total_training_steps=${TOTAL_STEPS} \
     trainer.save_freq=2 \
     trainer.default_local_dir="${OPROVER_OUTPUT_ROOT}/rl_model/${experiment_name}" \
-    trainer.test_freq=999999999 \
+    trainer.test_freq=${SMOKE_TEST_FREQ:-999999999} \
     trainer.val_before_train=False \
     trainer.logger=${TRAIN_LOGGERS} \
     +ray_kwargs.ray_init.address=${RAY_ADDRESS} \
@@ -392,12 +420,12 @@ python3 -m recipe.dapo.main_dapo \
     "+ray_kwargs.ray_init.runtime_env.env_vars.TEMP=${OPROVER_CACHE_ROOT}/ray_tasks" \
     "+ray_kwargs.ray_init.runtime_env.env_vars.TMP=${OPROVER_CACHE_ROOT}/ray_tasks" \
     "+ray_kwargs.ray_init.runtime_env.env_vars.PYTHONUSERBASE=${OPROVER_CACHE_ROOT}/python_userbase" \
-    "+ray_kwargs.ray_init.runtime_env.env_vars.WANDB_MODE=${WANDB_MODE}" \
-    "+ray_kwargs.ray_init.runtime_env.env_vars.WANDB_BASE_URL=${WANDB_BASE_URL}" \
-    "+ray_kwargs.ray_init.runtime_env.env_vars.WANDB_API_KEY=${WANDB_API_KEY:-}" \
+    "+ray_kwargs.ray_init.runtime_env.env_vars.WANDB_MODE=\"${WANDB_MODE}\"" \
+    "+ray_kwargs.ray_init.runtime_env.env_vars.WANDB_BASE_URL=\"${WANDB_BASE_URL}\"" \
+    "+ray_kwargs.ray_init.runtime_env.env_vars.WANDB_API_KEY=\"${WANDB_API_KEY:-}\"" \
     "+ray_kwargs.ray_init.runtime_env.env_vars.WANDB_DIR=${OPROVER_OUTPUT_ROOT}/wandb_logs" \
     "+ray_kwargs.ray_init.runtime_env.env_vars.WANDB_CACHE_DIR=${OPROVER_CACHE_ROOT}/wandb_cache" \
-    "+ray_kwargs.ray_init.runtime_env.env_vars.WANDB_SILENT=${WANDB_SILENT}" \
+    "+ray_kwargs.ray_init.runtime_env.env_vars.WANDB_SILENT=\"${WANDB_SILENT}\"" \
     "+ray_kwargs.ray_init.runtime_env.env_vars.TRITON_CACHE_DIR=${OPROVER_CACHE_ROOT}/triton" \
     '+ray_kwargs.ray_init.runtime_env.env_vars.VLLM_ATTENTION_BACKEND="FLASH_ATTN"' \
     '+ray_kwargs.ray_init.runtime_env.env_vars.VLLM_TORCH_COMPILE_DIR="'"$VLLM_TORCH_COMPILE_DIR"'"' \

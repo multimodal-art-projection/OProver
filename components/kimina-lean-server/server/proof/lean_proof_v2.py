@@ -220,10 +220,10 @@ def _replace_sorry_in_header(statement_header: str, response_text: str, extracte
     return '\n'.join(new_lines)
 
 def extract_lean_code(response_text: str, original_statement: str, config: Config) -> Tuple[Optional[str], str]:
-    “””
+    """
     Extract, clean, and validate Lean 4 code blocks from the model-generated complex string.
     Depending on config, uses either reconstruction mode or direct extraction mode.
-    “””
+    """
     # Step 1: Extract potential code blocks from model response, common to both modes
     #
     # Key design: for context-specific modes (titled / think), use re.search (first match);
@@ -550,7 +550,6 @@ def _is_concrete_abbrev_value(abbrev_value: str) -> bool:
 
 
 def _has_substantive_math(proof_body: str) -> bool:
-    """
     """Check whether the proof body contains substantive mathematical reasoning tactics/lemmas.
 
     Returns True if found, False otherwise.
